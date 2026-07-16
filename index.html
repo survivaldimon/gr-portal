@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Zakázka — autoservis</title>
+<!--
+  Тонкий вьюер клиентской ссылки (см. docs/gr-performance/client-share-link.md,
+  «вариант 2»: статический хостинг + рендер на своём домене).
+
+  ЗАЧЕМ: общий домен *.supabase.co отдаёт ответы Edge Functions с
+  Content-Type: text/plain + CSP `default-src 'none'; sandbox` (анти-фишинговая
+  защита их общего домена) — HTML нашей страницы у клиента показался бы
+  исходником. Здесь мы забираем тот же HTML и отрисовываем его на СВОЁМ домене,
+  где Content-Type правильный и песочницы нет.
+
+  ПОЧЕМУ ТОНКИЙ: рендер (cs/ru, «светофор», подписанные URL фото, экранирование)
+  остаётся ЕДИНСТВЕННЫЙ — в функции client-share. Здесь сознательно нет копии
+  логики рендера: две копии неизбежно разъедутся.
+
+  Секретов тут нет: адрес функции и так виден любому получателю ссылки, доступ
+  даёт сам токен наряда (uuid) в ?t=. Поэтому файл можно держать в публичном
+  репозитории GitHub Pages.
+
+  Требование к функции: origin этого вьюера должен быть в ALLOWED_ORIGINS
+  (CORS) в supabase/functions/client-share/index.ts.
+-->
+<style>
+  :root { --teal:#00989E; --ink:#14181B; --muted:#6B7378; }
+  * { box-sizing:border-box; margin:0; }
+  body { font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+         background:#F3F5F6; color:var(--ink); line-height:1.45;
+         min-height:100vh; display:flex; align-items:center;
+         justify-content:center; padding:24px; }
+  .box { max-width:420px; text-align:center; }
+  .spin { width:28px; height:28px; margin:0 auto 14px;
+          border:3px solid #DDE2E4; border-top-color:var(--teal);
+          border-radius:50%; animation:r .8s linear infinite; }
+  @keyframes r { to { transform:rotate(360deg); } }
+  h1 { font-size:17px; margin-bottom:6px; }
+  p { color:var(--muted); font-size:14px; }
+  @media (prefers-reduced-motion:reduce) { .spin { animation:none; } }
+</style>
+</head>
+<body>
+<div class="box" id="box"><div class="spin"></div><p id="msg">Načítám…</p></div>
+<script>
+(function () {
+  "use strict";
+
+  var FN_BASE =
+    "https://atpdicswznorgyahpzin.supabase.co/functions/v1/client-share";
+
+  var UUID_RE =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  var q = new URLSearchParams(location.search);
+  var token = (q.get("t") || "").trim();
+  var lang = q.get("lang") === "ru" ? "ru" : "cs";
+
+  // Подписи только для ошибок самого вьюера: всё остальное придёт из функции.
+  var T = {
+    cs: {
+      bad: "Odkaz je neplatný",
+      badBody: "Odkaz je neúplný nebo zastaralý. Vyžádejte si nový u svého autoservisu.",
+      net: "Nepodařilo se načíst",
+      netBody: "Zkontrolujte připojení k internetu a zkuste to znovu."
+    },
+    ru: {
+      bad: "Ссылка недействительна",
+      badBody: "Ссылка неполная или устарела. Запросите новую у вашего автосервиса.",
+      net: "Не удалось загрузить",
+      netBody: "Проверьте подключение к интернету и попробуйте ещё раз."
+    }
+  }[lang];
+
+  function fail(title, body) {
+    document.documentElement.lang = lang;
+    document.getElementById("box").innerHTML =
+      "<h1></h1><p></p>";
+    document.querySelector("#box h1").textContent = title;
+    document.querySelector("#box p").textContent = body;
+  }
+
+  // Токен проверяем до сети: очевидный мусор не гоняем в функцию.
+  if (!UUID_RE.test(token)) {
+    fail(T.bad, T.badBody);
+    return;
+  }
+
+  var url = FN_BASE + "?t=" + encodeURIComponent(token) + "&lang=" + lang;
+
+  fetch(url, { method: "GET", credentials: "omit" })
+    .then(function (r) { return r.text(); })
+    .then(function (html) {
+      // Невалидный/отозванный токен функция отдаёт своей страницей с кодом 404 —
+      // её тоже показываем как есть, поэтому статус здесь не проверяем.
+      if (!html || html.indexOf("<") === -1) throw new Error("empty");
+      // Заменяем документ целиком: так исполняется и инлайн-скрипт согласования.
+      document.open();
+      document.write(html);
+      document.close();
+    })
+    .catch(function () { fail(T.net, T.netBody); });
+})();
+</script>
+</body>
+</html>
